@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# The PS5 payloads for the bonded streamer, with the PS5 payload SDK
+# (github.com/ps5-payload-dev/sdk): export PS5_PAYLOAD_SDK=/opt/ps5-payload-sdk
+# then `make`. mux_receiver.elf goes beside prospero-win-sender.exe.
+#
+# RTL=1 (the default) builds the RTL8157 lane in: rtl8157/rtl8157_hw.c is
+# GPL-2.0-only (from Linux's r8152.c), so that mux_receiver.elf is
+# distributed under the GPL v2. `make RTL=0` builds the receiver without it.
+ifdef PS5_PAYLOAD_SDK
+    include $(PS5_PAYLOAD_SDK)/toolchain/prospero.mk
+else ifneq ($(MAKECMDGOALS),mux_rtl_tap)
+    $(error PS5_PAYLOAD_SDK is undefined)
+endif
+
+CFLAGS := -O2 -Wall
+RTL ?= 1
+
+ifeq ($(RTL),1)
+RTL_SRC := rtl8157/rtl8157_hw.c
+else
+RTL_SRC :=
+CFLAGS += -DMUX_NO_RTL
+endif
+
+all: mux_receiver.elf netprobe.elf ugen_watch.elf
+
+mux_receiver.elf: mux_receiver.c usb_link.c ax_link.c rtl_link.c svc_port.c lb_relay.c file_ops.c spare_pool.c slipstream.c ftp_server.c ghost_guard.c prefix_spare.c pkg_stream.c lane_names.h $(RTL_SRC) rtl8157/rtl8157_hw.h
+	$(CC) $(CFLAGS) -o $@ mux_receiver.c $(RTL_SRC) -lpthread
+
+netprobe.elf: netprobe.c
+	$(CC) $(CFLAGS) -o $@ $<
+
+ugen_watch.elf: ugen_watch.c
+	$(CC) $(CFLAGS) -o $@ $<
+
+# Linux test build: the RTL8157 lane on a tap interface (needs root)
+mux_rtl_tap: mux_receiver.c rtl_link.c svc_port.c rtl8157/rtl8157_hw.c
+	gcc -O2 -Wall -DRTL_TAP_TEST -o $@ mux_receiver.c rtl8157/rtl8157_hw.c -lpthread
+
+clean:
+	rm -f mux_receiver.elf netprobe.elf ugen_watch.elf mux_rtl_tap

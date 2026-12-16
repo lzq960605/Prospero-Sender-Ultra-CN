@@ -1,0 +1,8 @@
+﻿Prospero Receiver App 0.57 · 退出异常排查
+本配置仅供已遇到异常关机的用户隔离故障。它不修复系统，也不能保证退出安全。
+先备份存档。不要为了测试反复启动、退出或拔电。如果系统正在修复存储空间，请等它完成。
+在接收端未运行时，通过已有文件管理工具将 viz-off.conf 放入 /data/prospero-sender/ 目录。若已有同名文件，无需覆盖。不要修改 receiver.conf。
+下次启动时应用画面保持黑屏，背景音乐不会启动。以电源灯、PC 端连接状态和报告判断运行情况。不要仅凭黑屏判断主机断电。
+查看 /data/prospero-sender/receiver-app-report.txt 是否出现 picture: off (viz-off.conf is there)。若异常依旧，停用该 App。
+恢复画面：接收端未运行时，移走本次添加的 viz-off.conf。仅编辑文件内容无法恢复。
+请保留 exit-trace.log、receiver-app-report.txt 和 receiver-app-report.prev.txt。报告可能包含局域网地址与文件名，请勿直接公开。

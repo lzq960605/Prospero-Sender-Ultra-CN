@@ -1,0 +1,21 @@
+# Build outputs & logs
+*.exe
+*.elf
+*.o
+*.obj
+*.pdb
+*.zip
+*.log
+build-log-*.txt
+selftest-*.txt
+obj-*/
+dist/
+build/
+payloads/*.elf
+assets/*.elf
+assets/music/*.mp3
+*.bak*
+*.part
+.env
+# local pre-publish backups
+_original_backup/

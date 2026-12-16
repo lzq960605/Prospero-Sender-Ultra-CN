@@ -1,0 +1,30 @@
+<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1"><title>Prospero · 双网卡监测</title>
+<style>body{background:#0c1521;color:#edf6fc;font:16px/1.7 system-ui;margin:6vh auto;padding:0 5%;max-width:1040px}header,main{display:flex;gap:18px;align-items:center;flex-wrap:wrap}header{justify-content:space-between}article,section{background:#152537;border:1px solid #2b4257;border-radius:16px;padding:22px;margin:12px 0;overflow-wrap:anywhere}article{flex:1;min-width:245px}small,p{color:#a3bbcd}button{background:#55dfcd;color:#092526;font-weight:bold;padding:13px 20px;border:none;border-radius:9px;cursor:pointer}strong{font-size:32px;color:#55dfcd}svg{width:100%;background:repeating-linear-gradient(#142434,#142434 23px,#24374a 24px)}#warn{color:#ffc774}</style>
+<header><div><small>PROSPERO　/　0.57</small><h1>双网卡监测</h1></div><button id="launch">打开中文发送端 ↗</button></header>
+<section id="consoleInfo">正在读取接收端…</section><div id="warn"></div><main id="lanes"></main>
+<p>曲线显示最近 60 次采样的整卡发送速度，包含其他程序的流量。文件选择、传输进度和聚合链路请在发送端查看。关闭命令行窗口即可停止监测。</p>
+<script>
+const historyByName=new Map()
+launch.onclick=async()=>{launch.disabled=true;try{if(!(await fetch('/sender',{method:'POST',headers:{'X-Panel':'KEYHERE'}})).ok)alert('打开失败，请检查 PC 文件夹')}finally{setTimeout(()=>launch.disabled=false,3000)}}
+let stamp=-1
+async function poll(){try{
+const s=await(await fetch('/state')).json();consoleInfo.textContent=s.status
+const mtu=[...s.status.matchAll(/MTU (\d+)/gi)].map(m=>+m[1])
+warn.textContent=!s.stamp?'正在读取 Windows 网卡…':Date.now()/1000-s.stamp>5?'采样停止，以下为上次数据':s.rows.filter(x=>x.up).length<2?'当前不足两条有线链路': '双线已接通，请在发送端确认两条独立路径'
+lanes.replaceChildren()
+for(const r of s.rows){
+let a=document.createElement('article'), h=historyByName.get(r.name)||[]
+if(stamp!==s.stamp)h.push(r.tx);if(h.length>60)h.shift();historyByName.set(r.name,h)
+function show(tag,t){let e=document.createElement(tag);e.textContent=t;a.append(e)}
+show('h3',r.name+' · '+(r.up?r.speed+' Mbps':'未连接'))
+show('small',r.bus+'　'+(r.up?r.ip:''))
+show('p','IPv4 MTU '+r.mtu+(!r.up||r.bus==='Non-USB'?'':mtu.length===1?(mtu[0]===r.mtu?' · 与 USB 端一致':' · 不匹配，对端 '+mtu[0]):' · 等待对端 MTU'))
+show('strong',r.tx.toFixed(1)+' MB/s ↑')
+show('p','接收 '+r.rx+' MB/s')
+a.insertAdjacentHTML('beforeend','<svg viewBox="0 0 354 96"><polyline fill="none" stroke="#55dfcd" stroke-width="2" points="'+h.map((v,i)=>i*6+','+(94-90*v/Math.max(1,...h))).join(' ')+'"/></svg>')
+lanes.append(a)}
+stamp=s.stamp
+}catch{warn.textContent='本地监测服务未连接'}}
+poll();setInterval(poll,1000)
+</script>
+

@@ -1,0 +1,140 @@
+--- a/receiver/src/viz_ps5.cpp
++++ b/receiver/src/viz_ps5.cpp
+@@ -387,8 +387,16 @@
+             pthread_join(threads[i], nullptr);
+ }
+ 
++// One-shot lifetime. Stop-before-start and failed startup are both terminal.
++enum PictureState { Cold, Running, Stopping, Stopped };
++std::atomic<int> picture_state{Cold};
++struct PictureDone {
++    ~PictureDone() { picture_state.store(Stopped); }
++};
+ void *picture_thread(void *)
+ {
++    PictureDone done;
++    if (picture_state.load() != Running) return nullptr;
+     if (access("/data/prospero-sender/viz-off.conf", F_OK) == 0)
+     {
+         say("picture: off (viz-off.conf is there)");
+@@ -430,6 +438,7 @@
+         say("picture: buffer registration failed 0x%08x: no picture, the receiver runs on", (unsigned)result);
+         return nullptr;
+     }
++    if (picture_state.load() != Running) return nullptr;
+     (void)sceVideoOutSubmitFlip(video, 0, 1, 1);
+     (void)sceVideoOutWaitVblank(video);
+     say("picture: on, 1920x1080, drawn on %d threads", strips);
+@@ -484,7 +493,7 @@
+     bool send_on = false;
+     double send_idle = 0, send_waited = 0;
+     int reported = 0;
+-    for (int64_t number = 2;; number++)
++    for (int64_t number = 2; picture_state.load() == Running; number++)
+     {
+         const double began = seconds();
+         double dt = began - last;
+@@ -614,10 +623,12 @@
+             reported = 1;
+             say("picture: %.1f ms a frame to draw", spent * 1000.0 / 199.0);
+         }
++        if (picture_state.load() != Running) break;
+         if (sceVideoOutSubmitFlip(video, back, 1, number) < 0)
+             (void)sceKernelUsleep(4000);        // the flip before this one is still queued
++        if (picture_state.load() != Running) break;
+         (void)sceVideoOutWaitVblank(video);
+-        if (seconds() - began < 0.030)
++        if (picture_state.load() == Running && seconds() - began < 0.030)
+             (void)sceVideoOutWaitVblank(video); // 30 pictures a second are enough, and leave the cores to the transfer
+     }
+     return nullptr;
+@@ -698,15 +709,24 @@
+ 
+ extern "C" void viz_start(void)
+ {
++    int expected = Cold;
++    if (!picture_state.compare_exchange_strong(expected, Running)) return;
+     pthread_t thread;
+     if (pthread_create(&thread, nullptr, picture_thread, nullptr) == 0)
+         pthread_detach(thread);
+-}
+-
+-/* 0.42: Bug 2 — stop video output before clean exit on suspend */
++    else
++        picture_state.store(Stopped);
++}
++
+ extern "C" void viz_stop(void)
+ {
+-    /* Nothing to unmap here: the framebuffer memory is owned by the picture thread's
+-     * local variables. Setting a flag would let the thread exit cleanly, but for
+-     * the suspend path _exit(0) follows immediately, so just stop flipping. */
+-}
++    int expected = Cold;
++    if (picture_state.compare_exchange_strong(expected, Stopped)) return;
++    expected = Running;
++    picture_state.compare_exchange_strong(expected, Stopping);
++}
++
++extern "C" int viz_picture_stopped(void)
++{
++    return picture_state.load() == Stopped;
++}
+--- a/receiver/src/bug2_suspend_exit.cpp
++++ b/receiver/src/bug2_suspend_exit.cpp
+@@ -87,6 +87,7 @@
+                                                 uint64_t *peak, uint64_t *failed);
+     __attribute__((weak)) int  playgo_stream_abort(void);
+     __attribute__((weak)) void viz_stop(void);
++    __attribute__((weak)) int viz_picture_stopped(void);
+     __attribute__((weak)) void receiver_app_log_line(const char *line); /* optional: route to say() + fsync */
+ 
+     void receiver_exit_trace(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+@@ -239,6 +240,7 @@
+ /* ---- Race-free quiesce & clean exit ---- */
+ extern "C" void receiver_quiesce_and_exit(const char *reason) {
+     if (g_exiting.exchange(1) != 0) return;
++    if (viz_stop) viz_stop(); // request while the other shutdown work runs
+ 
+     uint64_t direct_now = 0, mapped_now = 0, peak_now = 0, failed_now = 0;
+     if (app_memory_stats) app_memory_stats(&direct_now, &mapped_now, &peak_now, &failed_now);
+@@ -304,19 +306,26 @@
+         log_suspend(msg);
+     }
+ 
+-    /* 5. Stop VideoOut flips */
++    /* 5. Confirm the picture loop returned; never wait indefinitely on vblank. */
++    bool picture_idle = !viz_stop;
+     if (viz_stop) {
+         receiver_exit_trace("EXIT STEP 5a: calling viz_stop()");
+         viz_stop();
+-        receiver_exit_trace("EXIT STEP 5b: viz_stop() returned");
+-        log_suspend("suspend: viz stopped");
++        if (viz_picture_stopped) {
++            for (int i = 0; i < 25 && !viz_picture_stopped(); ++i)
++                sceKernelUsleep(10000);
++            picture_idle = viz_picture_stopped() != 0;
++        }
++        receiver_exit_trace("EXIT STEP 5b: picture_idle=%d", (int)picture_idle);
+     } else {
+         receiver_exit_trace("EXIT STEP 5: viz_stop not linked");
+         log_suspend("suspend: WARN hook 'viz_stop' not linked (skipped)");
+     }
+ 
+     /* 6. Release direct memory pool ONLY if all USB lanes exited cleanly */
+-    if (still_active == 0) {
++    receiver_viz_counters(&written, &conns);
++    int open_now = __atomic_load_n(&receiver_lanes_open_count, __ATOMIC_SEQ_CST);
++    if (still_active == 0 && open_now == 0 && picture_idle && conns == 0) {
+         if (app_memory_release_all) {
+             receiver_exit_trace("EXIT STEP 6a: calling app_memory_release_all()");
+             app_memory_release_all();
+@@ -327,7 +336,7 @@
+             log_suspend("suspend: WARN hook 'app_memory_release_all' not linked (skipped)");
+         }
+     } else {
+-        receiver_exit_trace("EXIT STEP 6: SKIPPED app_memory_release_all (still_active=%d)", still_active);
++        receiver_exit_trace("EXIT STEP 6: SKIPPED manual unmap (active=%d open=%d picture_idle=%d conns=%d)", still_active, open_now, (int)picture_idle, conns);
+     }
+ 
+     receiver_exit_trace("EXIT STEP 7: calling _exit(0)");
