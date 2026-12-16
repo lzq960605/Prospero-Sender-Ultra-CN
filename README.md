@@ -33,6 +33,18 @@ The project has two halves that talk to each other:
 - 提供接收端画面关闭排查补丁与配置。
 
 最新版本见 [R3.2 发行版](https://github.com/lzq960605/Prospero-Sender-Ultra-CN/releases/tag/v0.57-cn-r3.2)。中文发送端源码位于 `R3.2/Source`，使用说明见 `R3.2/先读我.txt`。R3.2 已通过本地离线自测，实际双网卡吞吐需在主机上验证。发行包不含 PS5 接收端。
+
+### 双网卡实测
+
+2026-12-15 的 R3 传输测试中，发送端显示合计约 **381 MB/s**，当时两条链路分别约 **278 MB/s** 和 **103 MB/s**。截图中任务已传输 90.94 GB / 140.19 GB，发送端显示平均 382 MB/s。
+
+![R3 双链路传输曲线](docs/images/r3-transfer.png)
+
+可选监测面板中，2.5G 网卡当时显示约 301.1 MB/s。面板采集整张网卡流量，可能包含其他程序流量，因此与发送端统计存在差异。
+
+![R3 网卡监测曲线](docs/images/r3-monitor.png)
+
+以上为当时设备与网络环境下的观测值，实际速度受存储、网络和缓存影响。R3.2 的离线自测已通过，尚未完成相同条件的主机实测。图片已裁切并遮盖地址及文件名。
 ## Features
 
 - **Bond up to 6 links at once:** up to 4 USB Ethernet / USB bridge lanes (RTL8159 10&nbsp;GbE, RTL8157 5&nbsp;GbE, RTL8156B 2.5&nbsp;GbE, AX88179 1&nbsp;GbE, any CDC-NCM/ECM adapter, USB 3.0 bridge cables), plus the PS5's own Ethernet port and Wi-Fi. The USB lanes run on a custom userland USB + TCP stack inside the PS5.
