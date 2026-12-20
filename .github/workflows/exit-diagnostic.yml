@@ -1,6 +1,7 @@
 name: Receiver exit diagnostic
 on:
-  workflow_dispatch:
+  push:
+    branches: [exit-diagnostic]
 permissions:
   contents: read
 jobs:
