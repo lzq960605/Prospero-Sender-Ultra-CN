@@ -287,17 +287,19 @@ extern "C" void receiver_quiesce_and_exit(const char *reason) {
 
     /* 4. Wait for every USB lane thread to acknowledge exit (up to 3s) before unmapping memory */
     int waited_ms = 0;
-    while (g_usb_lanes_active.load(std::memory_order_acquire) > 0 && waited_ms < 3000) {
+    while ((g_usb_lanes_active.load(std::memory_order_acquire) > 0 ||
+            __atomic_load_n(&receiver_lanes_open_count, __ATOMIC_SEQ_CST) > 0) && waited_ms < 3000) {
         sceKernelUsleep(20000); /* 20 ms */
         waited_ms += 20;
     }
     int still_active = g_usb_lanes_active.load(std::memory_order_acquire);
+    int still_open = __atomic_load_n(&receiver_lanes_open_count, __ATOMIC_SEQ_CST);
     receiver_exit_trace("EXIT STEP 4: lane wait done waited=%dms still_active=%d open_lanes=%d",
                         waited_ms, still_active, (int)receiver_lanes_open_count);
-    if (still_active > 0) {
+    if (still_active > 0 || still_open > 0) {
         snprintf(msg, sizeof(msg),
-                 "suspend: WARN %d USB lane(s) still active after %d ms — skipping direct-memory unmap",
-                 still_active, waited_ms);
+                 "suspend: WARN %d active and %d open USB lane(s) after %d ms — skipping direct-memory unmap",
+                 still_active, still_open, waited_ms);
         log_suspend(msg);
     } else {
         snprintf(msg, sizeof(msg), "suspend: all USB lanes acknowledged exit in %d ms", waited_ms);
@@ -316,7 +318,7 @@ extern "C" void receiver_quiesce_and_exit(const char *reason) {
     }
 
     /* 6. Release direct memory pool ONLY if all USB lanes exited cleanly */
-    if (still_active == 0) {
+    if (still_active == 0 && still_open == 0) {
         if (app_memory_release_all) {
             receiver_exit_trace("EXIT STEP 6a: calling app_memory_release_all()");
             app_memory_release_all();
@@ -327,7 +329,7 @@ extern "C" void receiver_quiesce_and_exit(const char *reason) {
             log_suspend("suspend: WARN hook 'app_memory_release_all' not linked (skipped)");
         }
     } else {
-        receiver_exit_trace("EXIT STEP 6: SKIPPED app_memory_release_all (still_active=%d)", still_active);
+        receiver_exit_trace("EXIT STEP 6: SKIPPED app_memory_release_all (still_active=%d open_lanes=%d)", still_active, still_open);
     }
 
     receiver_exit_trace("EXIT STEP 7: calling _exit(0)");
