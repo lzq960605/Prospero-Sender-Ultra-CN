@@ -239,6 +239,7 @@ extern "C" void receiver_quiesce_usb_all(void) {
 /* ---- Race-free quiesce & clean exit ---- */
 extern "C" void receiver_quiesce_and_exit(const char *reason) {
     if (g_exiting.exchange(1) != 0) return;
+    receiver_exit_trace("DIAGNOSTIC BUILD exit-v2: retain direct-memory pool until process exit");
 
     uint64_t direct_now = 0, mapped_now = 0, peak_now = 0, failed_now = 0;
     if (app_memory_stats) app_memory_stats(&direct_now, &mapped_now, &peak_now, &failed_now);
@@ -318,19 +319,7 @@ extern "C" void receiver_quiesce_and_exit(const char *reason) {
     }
 
     /* 6. Release direct memory pool ONLY if all USB lanes exited cleanly */
-    if (still_active == 0 && still_open == 0) {
-        if (app_memory_release_all) {
-            receiver_exit_trace("EXIT STEP 6a: calling app_memory_release_all()");
-            app_memory_release_all();
-            receiver_exit_trace("EXIT STEP 6b: app_memory_release_all() returned");
-            log_suspend("suspend: direct memory pool released");
-        } else {
-            receiver_exit_trace("EXIT STEP 6: app_memory_release_all not linked");
-            log_suspend("suspend: WARN hook 'app_memory_release_all' not linked (skipped)");
-        }
-    } else {
-        receiver_exit_trace("EXIT STEP 6: SKIPPED app_memory_release_all (still_active=%d open_lanes=%d)", still_active, still_open);
-    }
+    receiver_exit_trace("EXIT STEP 6: SKIPPED app_memory_release_all (diagnostic v2, still_active=%d open_lanes=%d)", still_active, still_open);
 
     receiver_exit_trace("EXIT STEP 7: calling _exit(0)");
     log_suspend("suspend: clean _exit(0)");
@@ -613,7 +602,7 @@ void *suspend_watch_thread(void *) {
 } // namespace
 
 extern "C" void suspend_watch_start(void) {
-    receiver_exit_trace("=== SESSION START (Prospero Receiver App 0.57 diag) ===");
+    receiver_exit_trace("=== SESSION START (Prospero Receiver exit-v2 diagnostic) ===");
     signal(SIGTERM, on_term_signal);
     signal(SIGHUP,  on_term_signal);
     signal(SIGUSR1, on_term_signal);
