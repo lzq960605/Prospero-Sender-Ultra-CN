@@ -21,6 +21,7 @@ jobs:
       - name: Build diagnostic
         run: |
           cd /tmp/native
+          export USE_CCACHE=0
           export PS5_PAYLOAD_SDK="$PWD/.deps/native/ps5-payload-sdk"
           bash receiver/build-receiver-app-0.56.sh
       - uses: actions/upload-artifact@v4
