@@ -1386,6 +1386,11 @@ static void rl_dev_close(rl_dev_t *d, int reenumerate) {
         }
         rl_log("DIAG drain end elapsed_ms=%llu pending=%d reaps=%u last_kind=%d last_status=%d", (unsigned long long)(rl_now_ms()-from), diag_pending, diag_reaps, diag_last_kind, diag_last_status);
         struct usb_fs_uninit un = {0};
+        /* Diagnostic only: hold the adapter before entering the real ioctl.
+         * Auto-release after 8 s; no kernel USB call is stalled or cancelled. */
+        rl_log("DIAG SIMULATED UNINIT DELAY begin 8000ms fd=%d", d->ctrl_fd);
+        usleep(8000000);
+        rl_log("DIAG SIMULATED UNINIT DELAY end fd=%d", d->ctrl_fd);
         rl_log("DIAG USB_FS_UNINIT begin fd=%d", d->ctrl_fd);
         int diag_rc = ioctl(d->ctrl_fd, USB_FS_UNINIT, &un);
         int diag_errno = errno;
