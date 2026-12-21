@@ -1378,7 +1378,7 @@ static void rl_dev_close(rl_dev_t *d, int reenumerate) {
                 diag_reaps++;
                 rl_log("DIAG drain completion kind=%d slot=%u status=%d", r, slot, rl_last_err);
             }
-            if (r == RL_DONE_GONE) break;
+            if (r == RL_DONE_GONE && rl_last_err != RL_USB_ERR_CANCELLED) break;
             if (r == RL_DONE_NONE) {
                 struct pollfd p = {d->ctrl_fd, POLLIN, 0};
                 poll(&p, 1, 20);
