@@ -3055,12 +3055,12 @@ gone:;
         pthread_mutex_unlock(&rl_txq_lock);
         __atomic_store_n(&rl_tx_oldest_start, 0, __ATOMIC_RELAXED);
         pthread_mutex_lock(&rl_lock);
-        __atomic_store_n(&rl_carrier_ready, 0, __ATOMIC_RELEASE);
         rl_up = 0;
         rl_down_at = rl_now_ms();       /* the timer thread closes them if it doesn't come back in time */
         pthread_mutex_unlock(&rl_lock);
         pthread_mutex_lock(&rl_dev_lock);
         rl_dev_ready = 0;
+        __atomic_store_n(&rl_carrier_ready, 0, __ATOMIC_RELEASE);
         int reenumerate = rl_reset_now;
         rl_log("DIAG lane close begin reset=%d parked=%d", reenumerate, lanes_parked());
         rl_dev_close(&rl_dev, reenumerate);
