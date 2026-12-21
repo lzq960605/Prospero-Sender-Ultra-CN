@@ -1361,19 +1361,30 @@ static void rl_dev_close(rl_dev_t *d, int reenumerate) {
             rl_log("DIAG USB_FS_STOP end ep=%u rc=%d errno=%d", i, diag_rc, diag_rc < 0 ? diag_errno : 0);
         }
         uint64_t from = rl_now_ms();
+        unsigned diag_reaps = 0;
+        int diag_last_kind = 0, diag_last_status = 0, diag_pending = 0;
         for (;;) {
             int busy = 0;
             for (unsigned i = 0; i < d->rx_n; i++) busy += rl_rx_busy[i];
             for (unsigned i = 0; i < d->tx_n; i++) busy += rl_tx_busy[i];
+            diag_pending = busy;
             if (!busy || rl_now_ms() - from > 500) break;
-            unsigned slot;
+            unsigned slot = 0;
+            rl_last_err = 0;
             int r = rl_dev_reap(d, &slot);
+            diag_last_kind = r;
+            diag_last_status = rl_last_err;
+            if (r != RL_DONE_NONE) {
+                diag_reaps++;
+                rl_log("DIAG drain completion kind=%d slot=%u status=%d", r, slot, rl_last_err);
+            }
             if (r == RL_DONE_GONE) break;
             if (r == RL_DONE_NONE) {
                 struct pollfd p = {d->ctrl_fd, POLLIN, 0};
                 poll(&p, 1, 20);
             }
         }
+        rl_log("DIAG drain end elapsed_ms=%llu pending=%d reaps=%u last_kind=%d last_status=%d", (unsigned long long)(rl_now_ms()-from), diag_pending, diag_reaps, diag_last_kind, diag_last_status);
         struct usb_fs_uninit un = {0};
         rl_log("DIAG USB_FS_UNINIT begin fd=%d", d->ctrl_fd);
         int diag_rc = ioctl(d->ctrl_fd, USB_FS_UNINIT, &un);
