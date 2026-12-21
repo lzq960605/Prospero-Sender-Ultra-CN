@@ -2941,6 +2941,13 @@ int main(void) {
 #endif
 
     while (1) {
+#ifndef RECEIVER_PAYLOAD
+        extern int g_receiver_cleanup_complete;
+        if (__atomic_load_n(&g_receiver_cleanup_complete, __ATOMIC_ACQUIRE)) {
+            if (server_sock >= 0) close(server_sock);
+            return 0;
+        }
+#endif
         if (lanes_parked()) {
             if (server_sock >= 0) {
                 ghost_set_sock(-1);

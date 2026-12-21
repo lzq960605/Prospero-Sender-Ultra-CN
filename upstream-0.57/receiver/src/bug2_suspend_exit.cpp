@@ -81,6 +81,7 @@ extern "C" {
     int  playgo_stream_busy(void);                                     /* src/playgo_fill.c */
 
     volatile sig_atomic_t g_receiver_stopping = 0;
+    int g_receiver_cleanup_complete = 0;
 
     __attribute__((weak)) void app_memory_release_all(void);
     __attribute__((weak)) void app_memory_stats(uint64_t *direct_now, uint64_t *mapped_now,
@@ -239,6 +240,7 @@ extern "C" void receiver_quiesce_usb_all(void) {
 /* ---- Race-free quiesce & clean exit ---- */
 extern "C" void receiver_quiesce_and_exit(const char *reason) {
     if (g_exiting.exchange(1) != 0) return;
+    receiver_exit_trace("DIAGNOSTIC BUILD exit-v4: return from main after USB shutdown");
 
     uint64_t direct_now = 0, mapped_now = 0, peak_now = 0, failed_now = 0;
     if (app_memory_stats) app_memory_stats(&direct_now, &mapped_now, &peak_now, &failed_now);
@@ -287,17 +289,19 @@ extern "C" void receiver_quiesce_and_exit(const char *reason) {
 
     /* 4. Wait for every USB lane thread to acknowledge exit (up to 3s) before unmapping memory */
     int waited_ms = 0;
-    while (g_usb_lanes_active.load(std::memory_order_acquire) > 0 && waited_ms < 3000) {
+    while ((g_usb_lanes_active.load(std::memory_order_acquire) > 0 ||
+            __atomic_load_n(&receiver_lanes_open_count, __ATOMIC_SEQ_CST) > 0) && waited_ms < 3000) {
         sceKernelUsleep(20000); /* 20 ms */
         waited_ms += 20;
     }
     int still_active = g_usb_lanes_active.load(std::memory_order_acquire);
+    int still_open = __atomic_load_n(&receiver_lanes_open_count, __ATOMIC_SEQ_CST);
     receiver_exit_trace("EXIT STEP 4: lane wait done waited=%dms still_active=%d open_lanes=%d",
                         waited_ms, still_active, (int)receiver_lanes_open_count);
-    if (still_active > 0) {
+    if (still_active > 0 || still_open > 0) {
         snprintf(msg, sizeof(msg),
-                 "suspend: WARN %d USB lane(s) still active after %d ms — skipping direct-memory unmap",
-                 still_active, waited_ms);
+                 "suspend: WARN %d active and %d open USB lane(s) after %d ms — skipping direct-memory unmap",
+                 still_active, still_open, waited_ms);
         log_suspend(msg);
     } else {
         snprintf(msg, sizeof(msg), "suspend: all USB lanes acknowledged exit in %d ms", waited_ms);
@@ -316,23 +320,10 @@ extern "C" void receiver_quiesce_and_exit(const char *reason) {
     }
 
     /* 6. Release direct memory pool ONLY if all USB lanes exited cleanly */
-    if (still_active == 0) {
-        if (app_memory_release_all) {
-            receiver_exit_trace("EXIT STEP 6a: calling app_memory_release_all()");
-            app_memory_release_all();
-            receiver_exit_trace("EXIT STEP 6b: app_memory_release_all() returned");
-            log_suspend("suspend: direct memory pool released");
-        } else {
-            receiver_exit_trace("EXIT STEP 6: app_memory_release_all not linked");
-            log_suspend("suspend: WARN hook 'app_memory_release_all' not linked (skipped)");
-        }
-    } else {
-        receiver_exit_trace("EXIT STEP 6: SKIPPED app_memory_release_all (still_active=%d)", still_active);
-    }
+    receiver_exit_trace("EXIT STEP 6: SKIPPED app_memory_release_all (diagnostic v4, still_active=%d open_lanes=%d)", still_active, still_open);
 
-    receiver_exit_trace("EXIT STEP 7: calling _exit(0)");
-    log_suspend("suspend: clean _exit(0)");
-    _exit(0);
+    receiver_exit_trace("EXIT STEP 7: cleanup complete; returning through main");
+    __atomic_store_n(&g_receiver_cleanup_complete, 1, __ATOMIC_RELEASE);
 }
 
 /* ---- PS5 SystemService event & status watcher ---- */
@@ -611,7 +602,7 @@ void *suspend_watch_thread(void *) {
 } // namespace
 
 extern "C" void suspend_watch_start(void) {
-    receiver_exit_trace("=== SESSION START (Prospero Receiver App 0.57 diag) ===");
+    receiver_exit_trace("=== SESSION START (Prospero Receiver exit-v4 diagnostic) ===");
     signal(SIGTERM, on_term_signal);
     signal(SIGHUP,  on_term_signal);
     signal(SIGUSR1, on_term_signal);

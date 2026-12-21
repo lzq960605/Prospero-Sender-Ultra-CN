@@ -34,6 +34,12 @@ The project has two halves that talk to each other:
 
 最新版本见 [R3.2 发行版](https://github.com/lzq960605/Prospero-Sender-Ultra-CN/releases/tag/v0.57-cn-r3.2)。中文发送端源码位于 `R3.2/Source`，使用说明见 `R3.2/先读我.txt`。R3.2 已通过本地离线自测，实际双网卡吞吐需在主机上验证。发行包不含 PS5 接收端。
 
+### R3.2 退出修复版
+
+PS5 接收端关闭时等待 USB 通道释放，清理完成后从主循环返回，避免提前释放仍可能被使用的直接内存。固件 13.60 上已测试空闲退出，以及约 70 GB 文件传输完成后的受控退出。测试后主机保持在线，主界面未出现错误弹窗。传输中退出和长期稳定性仍待验证。
+
+[下载 PC 和 PS5 发行包](https://github.com/lzq960605/Prospero-Sender-Ultra-CN/releases/tag/v0.57-cn-r3.2-exitfix)
+
 ### 双网卡实测
 
 2026-12-15 的 R3 传输测试中，发送端显示合计约 **381 MB/s**，当时两条链路分别约 **278 MB/s** 和 **103 MB/s**。截图中任务已传输 90.94 GB / 140.19 GB，发送端显示平均 382 MB/s。
