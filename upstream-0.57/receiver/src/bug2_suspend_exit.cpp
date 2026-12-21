@@ -75,6 +75,7 @@
 
 extern "C" {
 #include "lane_park.h"        /* 0.44: receiver_lanes_parked_flag, receiver_lanes_open_count */
+#include "usb_cleanup_status.h"
 #include "park_policy.h"      /* 0.44: when the lanes are parked */
     void receiver_viz_counters(uint64_t *written, int *connections);   /* src/receiver_unit.c (app and payload) */
     int  playgo_stream_busy(void);                                     /* src/playgo_fill.c */
@@ -124,16 +125,6 @@ extern "C" void receiver_exit_trace(const char *fmt, ...) {
 
 namespace {
 
-constexpr int kMaxUsbSlots = 16;
-struct UsbSlot {
-    int fd;
-    int eps;
-};
-
-pthread_mutex_t g_usb_lock = PTHREAD_MUTEX_INITIALIZER;
-UsbSlot g_usb_slots[kMaxUsbSlots];
-int g_usb_count = 0;
-
 std::atomic<int> g_usb_lanes_active{0};
 std::atomic<int> g_exiting{0};
 volatile sig_atomic_t g_pending_signal = 0; /* strictly async-signal-safe */
@@ -153,88 +144,6 @@ void on_term_signal(int sig) {
 }
 
 } // namespace
-
-/* ---- USB lane lifecycle & ctrl_fd registry ----
- * Wire into usb_link.c / ax_link.c / rtl_link.c:
- *   - On lane thread entry:         receiver_usb_lane_enter();
- *   - After USB_FS_INIT succeeds:   receiver_register_usb_fd(ctrl_fd, n_eps);
- *   - In *_close():                 receiver_unregister_usb_fd(ctrl_fd);
- *   - In outer for(;;) loop:        if (g_receiver_stopping) break;
- *   - On lane thread exit (after *_close()): receiver_usb_lane_leave();
- */
-extern "C" void receiver_usb_lane_enter(void) {
-    g_usb_lanes_active.fetch_add(1, std::memory_order_acq_rel);
-}
-
-extern "C" void receiver_usb_lane_leave(void) {
-    g_usb_lanes_active.fetch_sub(1, std::memory_order_acq_rel);
-}
-
-extern "C" void receiver_register_usb_fd(int ctrl_fd, int num_eps) {
-    if (ctrl_fd < 0) return;
-    pthread_mutex_lock(&g_usb_lock);
-    for (int i = 0; i < g_usb_count; i++) {
-        if (g_usb_slots[i].fd == ctrl_fd) {
-            g_usb_slots[i].eps = num_eps;
-            pthread_mutex_unlock(&g_usb_lock);
-            return;
-        }
-    }
-    if (g_usb_count < kMaxUsbSlots) {
-        g_usb_slots[g_usb_count].fd = ctrl_fd;
-        g_usb_slots[g_usb_count].eps = num_eps;
-        g_usb_count++;
-    }
-    pthread_mutex_unlock(&g_usb_lock);
-}
-
-extern "C" void receiver_unregister_usb_fd(int ctrl_fd) {
-    pthread_mutex_lock(&g_usb_lock);
-    for (int i = 0; i < g_usb_count; i++) {
-        if (g_usb_slots[i].fd == ctrl_fd) {
-            g_usb_slots[i] = g_usb_slots[--g_usb_count];
-            break;
-        }
-    }
-    pthread_mutex_unlock(&g_usb_lock);
-}
-
-extern "C" void receiver_quiesce_usb_all(void) {
-    UsbSlot copy[kMaxUsbSlots];
-    int n = 0;
-    pthread_mutex_lock(&g_usb_lock);
-    n = g_usb_count;
-    for (int i = 0; i < n; i++) copy[i] = g_usb_slots[i];
-    g_usb_count = 0;
-    pthread_mutex_unlock(&g_usb_lock);
-
-    receiver_exit_trace("quiesce_usb_all: slots=%d open_lanes=%d active_lanes=%d",
-                        n, (int)receiver_lanes_open_count,
-                        g_usb_lanes_active.load(std::memory_order_acquire));
-
-    for (int i = 0; i < n; i++) {
-        int fd = copy[i].fd;
-        if (fd < 0) continue;
-#ifdef HAVE_USB_FS_IOCTL
-        int eps = copy[i].eps > 0 ? copy[i].eps : 16;
-        receiver_exit_trace("quiesce_usb_all: slot[%d] fd=%d eps=%d -> USB_FS_STOP", i, fd, eps);
-        for (int ep = 0; ep < eps; ep++) {
-            struct usb_fs_stop stop;
-            memset(&stop, 0, sizeof(stop));
-            stop.ep_index = (uint8_t)ep;
-            (void)ioctl(fd, USB_FS_STOP, &stop);
-        }
-        receiver_exit_trace("quiesce_usb_all: slot[%d] fd=%d -> USB_FS_UNINIT", i, fd);
-        struct usb_fs_uninit un;
-        memset(&un, 0, sizeof(un));
-        (void)ioctl(fd, USB_FS_UNINIT, &un);
-#endif
-        receiver_exit_trace("quiesce_usb_all: slot[%d] fd=%d -> close()", i, fd);
-        close(fd);
-        receiver_exit_trace("quiesce_usb_all: slot[%d] fd=%d CLOSED", i, fd);
-    }
-    receiver_exit_trace("quiesce_usb_all: DONE");
-}
 
 /* ---- Race-free quiesce & clean exit ---- */
 extern "C" void receiver_quiesce_and_exit(const char *reason) {
@@ -280,29 +189,39 @@ extern "C" void receiver_quiesce_and_exit(const char *reason) {
         log_suspend("suspend: WARN hook 'playgo_stream_abort' not linked (skipped)");
     }
 
-    /* 3. Stop all USB DMA transfers & close /dev/ugen* fds to wake blocked lane threads */
-    receiver_exit_trace("EXIT STEP 3a: calling receiver_quiesce_usb_all()");
-    receiver_quiesce_usb_all();
-    receiver_exit_trace("EXIT STEP 3b: receiver_quiesce_usb_all() returned");
-    log_suspend("suspend: USB_FS_STOP + USB_FS_UNINIT + close issued on active lanes");
+    /* USB session teardown belongs exclusively to its lane, never this watcher. */
+    receiver_exit_trace("EXIT STEP 3: parked; USB owners perform their own cleanup");
 
     /* 4. Keep the process alive while an adapter is opening or remains open. */
-    int waited_ms = 0;
+    struct timespec started;
+    clock_gettime(CLOCK_MONOTONIC, &started);
+    uint64_t waited_ms = 0, last_report_ms = 0;
+    usb_cleanup_state_t state = USB_CLEANUP_WAITING;
     int still_opening, still_open;
     for (;;) {
         /* Read opening first: successful opens increment open_count before dropping opening_count. */
         still_opening = __atomic_load_n(&receiver_lanes_opening_count, __ATOMIC_SEQ_CST);
         still_open = __atomic_load_n(&receiver_lanes_open_count, __ATOMIC_SEQ_CST);
-        if (!still_opening && !still_open) break;
-        if (waited_ms > 0 && waited_ms % 3000 == 0) {
-            receiver_exit_trace("EXIT STEP 4: still waiting %dms opening=%d open=%d", waited_ms, still_opening, still_open);
+        struct timespec now;
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        int64_t ns = (int64_t)(now.tv_sec - started.tv_sec) * 1000000000LL + now.tv_nsec - started.tv_nsec;
+        waited_ms = ns > 0 ? (uint64_t)(ns / 1000000LL) : 0;
+        usb_cleanup_state_t next = usb_cleanup_step(state, waited_ms, still_opening, still_open);
+        if (next == USB_CLEANUP_TIMED_OUT && state != next) {
+            receiver_exit_trace("EXIT STEP 4: USB CLEANUP TIMEOUT elapsed=%llums opening=%d open=%d; waiting for owners", (unsigned long long)waited_ms, still_opening, still_open);
+            log_suspend("USB cleanup timed out; waiting for adapter owners (no forced close)");
+            last_report_ms = waited_ms;
+        } else if (next == USB_CLEANUP_TIMED_OUT && waited_ms - last_report_ms >= 3000) {
+            receiver_exit_trace("EXIT STEP 4: USB CLEANUP STILL WAITING elapsed=%llums opening=%d open=%d", (unsigned long long)waited_ms, still_opening, still_open);
+            last_report_ms = waited_ms;
         }
+        state = next;
+        if (state == USB_CLEANUP_COMPLETE) break;
         sceKernelUsleep(20000); /* 20 ms */
-        if (waited_ms < 2147483620) waited_ms += 20;
     }
     int still_active = g_usb_lanes_active.load(std::memory_order_acquire);
-    receiver_exit_trace("EXIT STEP 4: lane wait done waited=%dms opening=%d open_lanes=%d", waited_ms, still_opening, still_open);
-    snprintf(msg, sizeof(msg), "suspend: all USB adapters closed in %d ms", waited_ms);
+    receiver_exit_trace("EXIT STEP 4: lane wait done waited=%llums opening=%d open_lanes=%d", (unsigned long long)waited_ms, still_opening, still_open);
+    snprintf(msg, sizeof(msg), "suspend: all USB adapters closed in %llu ms", (unsigned long long)waited_ms);
     log_suspend(msg);
 
     /* 5. Stop VideoOut flips */
