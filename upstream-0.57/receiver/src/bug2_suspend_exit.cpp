@@ -263,7 +263,7 @@ extern "C" void receiver_quiesce_and_exit(const char *reason) {
 
     /* 1. Tell all loops to stop and park USB lanes */
     g_receiver_stopping = 1;
-    receiver_lanes_parked_flag = 1;
+    lanes_set_parked(1);
 #ifndef RECEIVER_PAYLOAD
     app_fg_clear();
 #endif
@@ -286,26 +286,24 @@ extern "C" void receiver_quiesce_and_exit(const char *reason) {
     receiver_exit_trace("EXIT STEP 3b: receiver_quiesce_usb_all() returned");
     log_suspend("suspend: USB_FS_STOP + USB_FS_UNINIT + close issued on active lanes");
 
-    /* 4. Wait up to 3s for USB lane threads and adapter handles to close. */
+    /* 4. Keep the process alive while an adapter is opening or remains open. */
     int waited_ms = 0;
-    while ((g_usb_lanes_active.load(std::memory_order_acquire) > 0 ||
-            __atomic_load_n(&receiver_lanes_open_count, __ATOMIC_SEQ_CST) > 0) && waited_ms < 3000) {
+    int still_opening, still_open;
+    for (;;) {
+        /* Read opening first: successful opens increment open_count before dropping opening_count. */
+        still_opening = __atomic_load_n(&receiver_lanes_opening_count, __ATOMIC_SEQ_CST);
+        still_open = __atomic_load_n(&receiver_lanes_open_count, __ATOMIC_SEQ_CST);
+        if (!still_opening && !still_open) break;
+        if (waited_ms > 0 && waited_ms % 3000 == 0) {
+            receiver_exit_trace("EXIT STEP 4: still waiting %dms opening=%d open=%d", waited_ms, still_opening, still_open);
+        }
         sceKernelUsleep(20000); /* 20 ms */
-        waited_ms += 20;
+        if (waited_ms < 2147483620) waited_ms += 20;
     }
     int still_active = g_usb_lanes_active.load(std::memory_order_acquire);
-    int still_open = __atomic_load_n(&receiver_lanes_open_count, __ATOMIC_SEQ_CST);
-    receiver_exit_trace("EXIT STEP 4: lane wait done waited=%dms still_active=%d open_lanes=%d",
-                        waited_ms, still_active, still_open);
-    if (still_active > 0 || still_open > 0) {
-        snprintf(msg, sizeof(msg),
-                 "suspend: WARN %d active and %d open USB lane(s) after %d ms — skipping direct-memory unmap",
-                 still_active, still_open, waited_ms);
-        log_suspend(msg);
-    } else {
-        snprintf(msg, sizeof(msg), "suspend: all USB lanes acknowledged exit in %d ms", waited_ms);
-        log_suspend(msg);
-    }
+    receiver_exit_trace("EXIT STEP 4: lane wait done waited=%dms opening=%d open_lanes=%d", waited_ms, still_opening, still_open);
+    snprintf(msg, sizeof(msg), "suspend: all USB adapters closed in %d ms", waited_ms);
+    log_suspend(msg);
 
     /* 5. Stop VideoOut flips */
     if (viz_stop) {
@@ -533,7 +531,7 @@ void *suspend_watch_thread(void *) {
                                         conns, (unsigned long long)(written >> 20),
                                         (unsigned long long)(dnow >> 20),
                                         (unsigned long long)(mnow >> 20));
-                    receiver_lanes_parked_flag = 1;
+                    lanes_set_parked(1);
 #ifndef RECEIVER_PAYLOAD
                     app_fg_clear();   /* 0.56 harmony: let background ELF payload take over while minimized */
 #endif
@@ -550,7 +548,7 @@ void *suspend_watch_thread(void *) {
                     app_fg_touch();   /* 0.56 harmony: tell background ELF payload to park before we reclaim */
                     sceKernelUsleep(600000);
 #endif
-                    receiver_lanes_parked_flag = 0;
+                    lanes_set_parked(0);
                     park_asked_ms = 0;
                     log_suspend("lane parking: UNPARKED (the app is in front again; the lanes open their adapters)");
                 } else if (ev == PARK_EV_HELD) {

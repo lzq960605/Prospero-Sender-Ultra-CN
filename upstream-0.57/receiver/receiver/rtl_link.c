@@ -2816,7 +2816,7 @@ static void *rl_io_thread(void *arg) {
             reported = 0;
         }
         rl_take_lock();
-        if (lanes_parked()) continue;
+        if (!lane_open_begin()) continue;
         pthread_mutex_lock(&rl_dev_lock);
         int opened = rl_cfg.off ? -1 : rl_dev_open(&rl_dev);
         rl_dev_ready = opened == 0;
@@ -2826,6 +2826,8 @@ static void *rl_io_thread(void *arg) {
         rl_tx_halted = rl_tx_clear_flag = 0;
         rl_tx_clear_after = rl_rx_clear_at = 0;
         pthread_mutex_unlock(&rl_dev_lock);
+        if (opened >= 0) lane_holds_adapter();
+        lane_open_end();
         if (opened == -2) {            /* reset, or switched to Realtek's configuration: it comes back */
             usleep(800000);
             continue;
@@ -2841,7 +2843,6 @@ static void *rl_io_thread(void *arg) {
             continue;
         }
         reported = 0;
-        lane_holds_adapter();       /* 0.44 */
         int park_break = 0;
         rl_peer_count = 0;
         rl_dhcp_off = 0;
@@ -3436,7 +3437,7 @@ static void rl_take_lock(void) {
 static void *rl_park_test_thread(void *arg) {
     const char *file = arg;
     for (;;) {
-        receiver_lanes_parked_flag = access(file, F_OK) == 0;
+        lanes_set_parked(access(file, F_OK) == 0);
         usleep(50000);
     }
     return NULL;

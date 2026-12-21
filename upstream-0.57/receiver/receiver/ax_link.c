@@ -1807,11 +1807,14 @@ static void *ax_rx_thread(void *arg) {
             parked_said = 0;
             reported = 0;
         }
+        if (!lane_open_begin()) continue;
         pthread_mutex_lock(&ax_dev_lock);
         int opened = ax_dev_open(&ax_dev);
         ax_dev_ready = opened == 0;
         ax_reset_wanted = 0;
         pthread_mutex_unlock(&ax_dev_lock);
+        if (opened >= 0) lane_holds_adapter();
+        lane_open_end();
         if (opened < 0) {
             if (!reported) ax_log("no AX88179 adapter yet: looking every 2 seconds");
             reported = 1;
@@ -1819,7 +1822,6 @@ static void *ax_rx_thread(void *arg) {
             continue;
         }
         reported = 0;
-        lane_holds_adapter();       /* 0.44 */
         ax_peer_count = 0;
         ax_dhcp_off = 0;
         pthread_mutex_lock(&txq_lock);

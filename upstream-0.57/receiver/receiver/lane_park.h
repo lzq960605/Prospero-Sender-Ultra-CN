@@ -21,10 +21,24 @@
 #include <time.h>
 #include <unistd.h>
 
-__attribute__((weak)) volatile int receiver_lanes_parked_flag;   /* 1: lanes & ports must yield */
-__attribute__((weak)) volatile int receiver_lanes_open_count;    /* lanes that hold an adapter now */
+#ifdef LANE_PARK_TEST_STORAGE
+#define LANE_PARK_WEAK
+#else
+#define LANE_PARK_WEAK __attribute__((weak))
+#endif
+LANE_PARK_WEAK volatile int receiver_lanes_parked_flag;   /* 1: lanes & ports must yield */
+LANE_PARK_WEAK volatile int receiver_lanes_open_count;    /* lanes that hold an adapter now */
+LANE_PARK_WEAK volatile int receiver_lanes_opening_count; /* adapter open attempts in progress */
 
-static inline int lanes_parked(void) { return receiver_lanes_parked_flag; }
+static inline int lanes_parked(void) { return __atomic_load_n(&receiver_lanes_parked_flag, __ATOMIC_SEQ_CST); }
+static inline void lanes_set_parked(int value) { __atomic_store_n(&receiver_lanes_parked_flag, value, __ATOMIC_SEQ_CST); }
+static inline int lane_open_begin(void) {
+    __atomic_add_fetch(&receiver_lanes_opening_count, 1, __ATOMIC_SEQ_CST);
+    if (!lanes_parked()) return 1;
+    __atomic_sub_fetch(&receiver_lanes_opening_count, 1, __ATOMIC_SEQ_CST);
+    return 0;
+}
+static inline void lane_open_end(void) { __atomic_sub_fetch(&receiver_lanes_opening_count, 1, __ATOMIC_SEQ_CST); }
 static inline void lane_holds_adapter(void) { __atomic_add_fetch(&receiver_lanes_open_count, 1, __ATOMIC_SEQ_CST); }
 static inline void lane_let_go(void) { __atomic_sub_fetch(&receiver_lanes_open_count, 1, __ATOMIC_SEQ_CST); }
 

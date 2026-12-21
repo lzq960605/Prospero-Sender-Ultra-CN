@@ -761,14 +761,17 @@ static void *usb_thread(void *arg) {
             reported = 0;
             idle = 0;
         }
-        if (usb_open(&u) < 0) {
+        if (!lane_open_begin()) continue;
+        int opened = usb_open(&u);
+        if (opened >= 0) lane_holds_adapter();
+        lane_open_end();
+        if (opened < 0) {
             if (!reported) usb_log("no USB bridge cable yet: looking every 2 seconds");
             reported = 1;
             sleep(2);
             continue;
         }
         reported = 0;
-        lane_holds_adapter();       /* 0.44 */
         uint64_t before = __atomic_load_n(&usb_pump_stats.frames, __ATOMIC_RELAXED);
         usb_lane_up = 1;
         pump_label = "USB cable";

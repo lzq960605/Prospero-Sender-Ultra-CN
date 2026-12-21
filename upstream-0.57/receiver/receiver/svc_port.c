@@ -1046,7 +1046,7 @@ static void svc_requests(int sock) {
             socklen_t plen = sizeof(peer);
             if (getpeername(sock, (struct sockaddr *)&peer, &plen) == 0 &&
                 ntohl(peer.sin_addr.s_addr) == INADDR_LOOPBACK) {
-                receiver_lanes_parked_flag = 1;
+                lanes_set_parked(1);
                 uint8_t ack = 0;
                 send(sock, &ack, 1, 0);
                 close(sock);

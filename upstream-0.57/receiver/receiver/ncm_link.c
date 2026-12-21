@@ -1371,7 +1371,10 @@ static void *ncm_io_thread(void *arg) {
     ncm_dev.wake_pipe[0] = ncm_dev.wake_pipe[1] = -1;
 
     for (;;) {
-        if (lanes_parked() || ncm_dev_open(&ncm_dev) < 0) {
+        if (!lane_open_begin()) { usleep(500000); continue; }
+        int opened = ncm_dev_open(&ncm_dev);
+        lane_open_end();
+        if (opened < 0) {
             usleep(500000);
             continue;
         }

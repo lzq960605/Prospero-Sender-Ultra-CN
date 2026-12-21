@@ -262,10 +262,10 @@ static void *harmony_watch_thread(void *arg) {
     for (;;) {
         int app_up = app_fg_alive();
         if (app_up && !receiver_lanes_parked_flag) {
-            receiver_lanes_parked_flag = 1;
+            lanes_set_parked(1);
             say("harmony: Receiver App is in foreground — parking payload (yielding ports & USB)");
         } else if (!app_up && receiver_lanes_parked_flag) {
-            receiver_lanes_parked_flag = 0;
+            lanes_set_parked(0);
             say("harmony: Receiver App minimized or closed — payload taking over");
         }
         /* 0.57: conditional CPU affinity — 0xea00 (5 OS CPUs) while a game runs, 0xffff (16 CPUs) on Home Screen */
@@ -321,7 +321,7 @@ int main(void) {
     playgo_dstream_default_mb = 192;
 
     if (app_fg_alive()) {
-        receiver_lanes_parked_flag = 1;
+        lanes_set_parked(1);
         say("harmony: Receiver App already in foreground — starting parked");
     }
 #ifdef RECEIVER_DEBUG_CODES
