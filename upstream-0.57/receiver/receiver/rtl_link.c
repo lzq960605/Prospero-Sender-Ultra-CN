@@ -1462,6 +1462,7 @@ typedef struct rl_tcb {
 static pthread_mutex_t rl_lock = PTHREAD_MUTEX_INITIALIZER;
 static rl_tcb_t rl_tcbs[RL_MAX_TCB];
 static uint16_t rl_ip_id;
+static int rl_carrier_ready;        /* atomic: Ethernet link negotiated and hardware enabled */
 static int rl_up;                   /* the adapter is open */
 /* Connections outlive a reopen of the adapter (a USB reset, a lost USB_FS
  * session) for this long: the PC resends meanwhile, the sender's own limit
@@ -3034,7 +3035,7 @@ static void *rl_io_thread(void *arg) {
                 if (!rl_dev_lost) rl_log("a transfer says the adapter is gone");
                 break;
             }
-            rl_tx_pump(&rl_dev);
+            if (__atomic_load_n(&rl_carrier_ready, __ATOMIC_ACQUIRE)) rl_tx_pump(&rl_dev);
             uint64_t oldest = 0;
             for (unsigned i = 0; i < rl_dev.tx_n; i++)
                 if (rl_tx_busy[i] && (!oldest || rl_tx_started[i] < oldest)) oldest = rl_tx_started[i];
@@ -3054,6 +3055,7 @@ gone:;
         pthread_mutex_unlock(&rl_txq_lock);
         __atomic_store_n(&rl_tx_oldest_start, 0, __ATOMIC_RELAXED);
         pthread_mutex_lock(&rl_lock);
+        __atomic_store_n(&rl_carrier_ready, 0, __ATOMIC_RELEASE);
         rl_up = 0;
         rl_down_at = rl_now_ms();       /* the timer thread closes them if it doesn't come back in time */
         pthread_mutex_unlock(&rl_lock);
@@ -3231,6 +3233,8 @@ static void *rl_link_thread(void *arg) {
                 const char *usb = rl_dev.super ? "USB 3" : "USB 2.0";
                 if (mbit) {
                     int bad = rl_dev_link_change(&rl_dev, 1) < 0;
+                    __atomic_store_n(&rl_carrier_ready, !bad, __ATOMIC_RELEASE);
+                    if (!bad) rl_kick();
                     rl_log("link up: %d Mbit/s %s duplex%s, adapter on %s%s%s", mbit, rl_dev.full ? "full" : "half",
                            rl_dev.flow ? ", flow control" : "", usb, rl_dev.on_hub ? " behind a hub (USB 2.0 only)" : "",
                            bad ? "; enabling RX/TX FAILED" : "");
@@ -3253,6 +3257,7 @@ static void *rl_link_thread(void *arg) {
                                rl_chip_mbit >= 10000 ? "Cat 6a or better" : "Cat 5e or better", rl_chip_mbit / 1000,
                                rl_chip_mbit);
                 } else {
+                    __atomic_store_n(&rl_carrier_ready, 0, __ATOMIC_RELEASE);
                     if (was > 0) rl_dev_link_change(&rl_dev, 0);
                     rl_log("link down");
                     snprintf(rl_status_text, sizeof(rl_status_text), "%s: no cable link", rl_chip_nm);
@@ -3337,7 +3342,7 @@ static void *rl_timer_thread(void *arg) {
             t->rto_ms = t->rto_ms * 2 > RL_RTO_MAX_MS ? RL_RTO_MAX_MS : t->rto_ms * 2;
             t->rto_at = now + (uint64_t)t->rto_ms;
         }
-        if (up && rl_net_tick(now)) kick = 1;       /* receiver 89: the lane's DHCP client */
+        if (up && __atomic_load_n(&rl_carrier_ready, __ATOMIC_ACQUIRE) && rl_net_tick(now)) kick = 1;       /* receiver 89: the lane's DHCP client */
         uint64_t bytes = rl_rx_bytes, frames = rl_rx_frames, drops = rl_drops, gaps = rl_gaps;
         uint64_t trusted = rl_csum_trusted, summed = rl_csum_summed, acks = rl_acks, zero = rl_window_full;
         pthread_mutex_unlock(&rl_lock);
