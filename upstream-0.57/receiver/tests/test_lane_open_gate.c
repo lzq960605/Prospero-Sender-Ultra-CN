@@ -28,13 +28,16 @@ int main(void) {
     lanes_set_parked(1);
     assert(!lane_open_begin());
     assert(__atomic_load_n(&receiver_lanes_opening_count, __ATOMIC_SEQ_CST) == 1);
+    assert(lanes_pending() == 1); /* parking must not report success during an open */
     __atomic_store_n(&stage, 2, __ATOMIC_SEQ_CST);
     while (__atomic_load_n(&stage, __ATOMIC_SEQ_CST) != 3) usleep(1000);
     assert(__atomic_load_n(&receiver_lanes_opening_count, __ATOMIC_SEQ_CST) == 0);
     assert(__atomic_load_n(&receiver_lanes_open_count, __ATOMIC_SEQ_CST) == 1);
+    assert(lanes_pending() == 1); /* handoff stays busy until the adapter is released */
     __atomic_store_n(&stage, 4, __ATOMIC_SEQ_CST);
     assert(pthread_join(t, NULL) == 0);
     assert(__atomic_load_n(&receiver_lanes_open_count, __ATOMIC_SEQ_CST) == 0);
+    assert(lanes_pending() == 0);
     puts("PASS: opening, parked rejection, handoff and close");
     return 0;
 }

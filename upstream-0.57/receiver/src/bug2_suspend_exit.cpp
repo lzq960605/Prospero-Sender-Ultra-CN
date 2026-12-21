@@ -562,7 +562,7 @@ void *suspend_watch_thread(void *) {
         /* 0.44: how long the lanes took to let go */
         if (park_asked_ms) {
             uint64_t took = park_now_ms() - park_asked_ms;
-            int still = (int)receiver_lanes_open_count;
+            int still = lanes_pending();
             if (still <= 0) {
                 snprintf(msg, sizeof(msg), "lane parking: every lane had let go of USB %llu ms after the park",
                          (unsigned long long)took);
@@ -570,9 +570,9 @@ void *suspend_watch_thread(void *) {
                 receiver_exit_trace("PARK: all USB lanes released in %llu ms", (unsigned long long)took);
                 park_asked_ms = 0;
             } else if (took > 3000) {
-                snprintf(msg, sizeof(msg), "lane parking: WARN %d lane(s) still hold an adapter 3 s after the park", still);
+                snprintf(msg, sizeof(msg), "lane parking: WARN %d opening or held adapter(s) 3 s after the park", still);
                 log_suspend(msg);
-                receiver_exit_trace("PARK: WARN %d lane(s) still hold USB after 3000 ms", still);
+                receiver_exit_trace("PARK: WARN %d opening or held adapter(s) after 3000 ms", still);
                 park_asked_ms = 0;
             }
         }

@@ -41,6 +41,12 @@ static inline int lane_open_begin(void) {
 static inline void lane_open_end(void) { __atomic_sub_fetch(&receiver_lanes_opening_count, 1, __ATOMIC_SEQ_CST); }
 static inline void lane_holds_adapter(void) { __atomic_add_fetch(&receiver_lanes_open_count, 1, __ATOMIC_SEQ_CST); }
 static inline void lane_let_go(void) { __atomic_sub_fetch(&receiver_lanes_open_count, 1, __ATOMIC_SEQ_CST); }
+/* Read opening first: a successful open increments the held count before ending the attempt. */
+static inline int lanes_pending(void) {
+    int opening = __atomic_load_n(&receiver_lanes_opening_count, __ATOMIC_SEQ_CST);
+    int held = __atomic_load_n(&receiver_lanes_open_count, __ATOMIC_SEQ_CST);
+    return opening + held;
+}
 
 /* 0.56 harmony: Receiver App (PPSA99999) is dominant when in foreground; standalone ELF payload
  * parks while app-fg.txt is fresh (<= 3 s old) and automatically takes over when the App is
