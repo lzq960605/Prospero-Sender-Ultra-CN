@@ -19,9 +19,9 @@
  *   2. Never exits on isInBackgroundExecution (may simply be Home screen).
  *   3. Signal handler is strictly async-signal-safe: only sets g_pending_signal; the
  *      watch thread performs teardown.
- *   4. USB lane threads call receiver_usb_lane_enter() / receiver_usb_lane_leave().
- *      Teardown waits up to 3s for active and open lanes. Direct-memory blocks are
- *      left mapped for process teardown; behavior after a timeout needs more testing.
+ *   4. Adapter open and hold counters protect shutdown; active-thread hooks are not wired.
+ *      Teardown currently waits without a deadline for open/hold counts. Direct-memory blocks are
+ *      left mapped for process teardown; a stuck operation can block exit indefinitely.
  *   5. Missing weak hooks (viz_stop, playgo_stream_abort, app_memory_release_all) are
  *      logged explicitly with WARN — never silently skipped.
  *   6. If the 11.40 test shows NO event arrives before "[Syscore App] Suspend App",
@@ -287,18 +287,9 @@ extern "C" void receiver_quiesce_and_exit(const char *reason) {
     log_suspend("suspend: USB_FS_STOP + USB_FS_UNINIT + close issued on active lanes");
 
     /* 4. Keep the process alive while an adapter is opening or remains open. */
-    /* TEST ONLY: simulate a lane still opening; never include in the PR. */
-    __atomic_add_fetch(&receiver_lanes_opening_count, 1, __ATOMIC_SEQ_CST);
-    receiver_exit_trace("TEST GATE: holding opening count for 4500ms");
-    int test_gate_held = 1;
     int waited_ms = 0;
     int still_opening, still_open;
     for (;;) {
-        if (test_gate_held && waited_ms >= 4500) {
-            __atomic_sub_fetch(&receiver_lanes_opening_count, 1, __ATOMIC_SEQ_CST);
-            test_gate_held = 0;
-            receiver_exit_trace("TEST GATE: released simulated opening count");
-        }
         /* Read opening first: successful opens increment open_count before dropping opening_count. */
         still_opening = __atomic_load_n(&receiver_lanes_opening_count, __ATOMIC_SEQ_CST);
         still_open = __atomic_load_n(&receiver_lanes_open_count, __ATOMIC_SEQ_CST);

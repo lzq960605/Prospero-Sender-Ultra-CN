@@ -1351,10 +1351,14 @@ static int rl_dev_counters(rl_dev_t *d, rtk_counters_t *c) {
  * re-enumeration takes the USB_FS session with no completion or poll event
  * to say so, and the ugen node stays (receiver 24 waited for it to go). */
 static void rl_dev_close(rl_dev_t *d, int reenumerate) {
+    rl_log("DIAG close begin fd=%d fs=%u rx=%u tx=%u", d->ctrl_fd, (unsigned)rl_fs_open_count, d->rx_n, d->tx_n);
     if (d->ctrl_fd >= 0 && rl_fs_open_count) {
         for (unsigned i = 0; i < d->rx_n + d->tx_n; i++) {
             struct usb_fs_stop stop = {(uint8_t)i};
-            ioctl(d->ctrl_fd, USB_FS_STOP, &stop);
+            rl_log("DIAG USB_FS_STOP begin fd=%d ep=%u", d->ctrl_fd, i);
+            int diag_rc = ioctl(d->ctrl_fd, USB_FS_STOP, &stop);
+            int diag_errno = errno;
+            rl_log("DIAG USB_FS_STOP end ep=%u rc=%d errno=%d", i, diag_rc, diag_rc < 0 ? diag_errno : 0);
         }
         uint64_t from = rl_now_ms();
         for (;;) {
@@ -1371,7 +1375,10 @@ static void rl_dev_close(rl_dev_t *d, int reenumerate) {
             }
         }
         struct usb_fs_uninit un = {0};
-        ioctl(d->ctrl_fd, USB_FS_UNINIT, &un);
+        rl_log("DIAG USB_FS_UNINIT begin fd=%d", d->ctrl_fd);
+        int diag_rc = ioctl(d->ctrl_fd, USB_FS_UNINIT, &un);
+        int diag_errno = errno;
+        rl_log("DIAG USB_FS_UNINIT end rc=%d errno=%d", diag_rc, diag_rc < 0 ? diag_errno : 0);
         rl_fs_open_count = 0;
     }
     memset(rl_rx_busy, 0, sizeof(rl_rx_busy));
@@ -1383,7 +1390,12 @@ static void rl_dev_close(rl_dev_t *d, int reenumerate) {
         if (ioctl(d->ctrl_fd, USB_DEVICEENUMERATE, &zero) == 0) rl_reset_issued = 1;
         else rl_log("USB_DEVICEENUMERATE failed: errno %d", errno);
     }
-    if (d->ctrl_fd >= 0) close(d->ctrl_fd);    /* ends USB_FS too */
+    if (d->ctrl_fd >= 0) {
+        rl_log("DIAG close fd begin fd=%d", d->ctrl_fd);
+        int diag_rc = close(d->ctrl_fd);
+        int diag_errno = errno;
+        rl_log("DIAG close fd end rc=%d errno=%d", diag_rc, diag_rc < 0 ? diag_errno : 0);
+    }
     d->ctrl_fd = -1;
     lane_release(d->port_key, &rl_claim_owner);  /* kept for this copy a while: a reset comes back to it */
     snprintf(rl_status_text, sizeof(rl_status_text), "%s: unplugged", rl_chip_nm);
@@ -2815,10 +2827,18 @@ static void *rl_io_thread(void *arg) {
             parked_said = 0;
             reported = 0;
         }
-        rl_take_lock();
+        /* Count lock acquisition too: it may block while shutdown parks the lanes. */
         if (!lane_open_begin()) continue;
+        rl_take_lock();
+        if (lanes_parked()) {
+            rl_release_lock();
+            lane_open_end();
+            continue;
+        }
         pthread_mutex_lock(&rl_dev_lock);
+        rl_log("DIAG adapter open begin off=%d", rl_cfg.off);
         int opened = rl_cfg.off ? -1 : rl_dev_open(&rl_dev);
+        rl_log("DIAG adapter open end result=%d", opened);
         rl_dev_ready = opened == 0;
         rl_reset_wanted = 0;
         rl_reset_now = 0;
@@ -3029,7 +3049,9 @@ gone:;
         pthread_mutex_lock(&rl_dev_lock);
         rl_dev_ready = 0;
         int reenumerate = rl_reset_now;
+        rl_log("DIAG lane close begin reset=%d parked=%d", reenumerate, lanes_parked());
         rl_dev_close(&rl_dev, reenumerate);
+        rl_log("DIAG lane close end");
         rl_reset_now = 0;
         rl_fresh = rl_reset_issued || for_conf;   /* back from our own reset, or opened afresh for the conf: no USB reset */
         rl_reset_issued = 0;
