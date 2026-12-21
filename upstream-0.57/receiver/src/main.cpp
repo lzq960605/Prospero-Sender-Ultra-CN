@@ -33,6 +33,7 @@
 extern "C"
 {
     int receiver_main(void);
+    extern int g_receiver_cleanup_complete;
     void receiver_app_note(const char *text);
     void drive_bench_start(void);
     void playgo_start(void);
@@ -408,6 +409,8 @@ int main()
                           ? "receiver app " APP_VERSION ": running as title PPSA99999, buffers from direct memory"
                           : "receiver app " APP_VERSION ": running as title PPSA99999, buffers from flexible memory");
     const int code = receiver_main();
+    if (__atomic_load_n(&g_receiver_cleanup_complete, __ATOMIC_ACQUIRE))
+        return 0;
     say("the receiver returned %d", code);
     notify("Receiver App: the receiver stopped (%d). Close this app.", code);
     stay();

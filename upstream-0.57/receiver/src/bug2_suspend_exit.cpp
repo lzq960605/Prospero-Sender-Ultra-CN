@@ -81,6 +81,7 @@ extern "C" {
     int  playgo_stream_busy(void);                                     /* src/playgo_fill.c */
 
     volatile sig_atomic_t g_receiver_stopping = 0;
+    int g_receiver_cleanup_complete = 0;
 
     __attribute__((weak)) void app_memory_release_all(void);
     __attribute__((weak)) void app_memory_stats(uint64_t *direct_now, uint64_t *mapped_now,
@@ -239,7 +240,7 @@ extern "C" void receiver_quiesce_usb_all(void) {
 /* ---- Race-free quiesce & clean exit ---- */
 extern "C" void receiver_quiesce_and_exit(const char *reason) {
     if (g_exiting.exchange(1) != 0) return;
-    receiver_exit_trace("DIAGNOSTIC BUILD exit-v3: libc exit after USB shutdown");
+    receiver_exit_trace("DIAGNOSTIC BUILD exit-v4: return from main after USB shutdown");
 
     uint64_t direct_now = 0, mapped_now = 0, peak_now = 0, failed_now = 0;
     if (app_memory_stats) app_memory_stats(&direct_now, &mapped_now, &peak_now, &failed_now);
@@ -319,11 +320,10 @@ extern "C" void receiver_quiesce_and_exit(const char *reason) {
     }
 
     /* 6. Release direct memory pool ONLY if all USB lanes exited cleanly */
-    receiver_exit_trace("EXIT STEP 6: SKIPPED app_memory_release_all (diagnostic v3, still_active=%d open_lanes=%d)", still_active, still_open);
+    receiver_exit_trace("EXIT STEP 6: SKIPPED app_memory_release_all (diagnostic v4, still_active=%d open_lanes=%d)", still_active, still_open);
 
-    receiver_exit_trace("EXIT STEP 7: calling exit(0)");
-    log_suspend("suspend: calling exit(0)");
-    exit(0);
+    receiver_exit_trace("EXIT STEP 7: cleanup complete; returning through main");
+    __atomic_store_n(&g_receiver_cleanup_complete, 1, __ATOMIC_RELEASE);
 }
 
 /* ---- PS5 SystemService event & status watcher ---- */
@@ -602,7 +602,7 @@ void *suspend_watch_thread(void *) {
 } // namespace
 
 extern "C" void suspend_watch_start(void) {
-    receiver_exit_trace("=== SESSION START (Prospero Receiver exit-v3 diagnostic) ===");
+    receiver_exit_trace("=== SESSION START (Prospero Receiver exit-v4 diagnostic) ===");
     signal(SIGTERM, on_term_signal);
     signal(SIGHUP,  on_term_signal);
     signal(SIGUSR1, on_term_signal);
