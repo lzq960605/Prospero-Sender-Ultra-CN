@@ -19,10 +19,9 @@
  *   2. Never exits on isInBackgroundExecution (may simply be Home screen).
  *   3. Signal handler is strictly async-signal-safe: only sets g_pending_signal; the
  *      watch thread performs teardown.
- *   4. Race-free lane teardown: USB lane threads call receiver_usb_lane_enter() /
- *      receiver_usb_lane_leave(). Teardown waits for g_usb_lanes_active == 0 (up to 3s)
- *      BEFORE calling app_memory_release_all(). If any lane hasn't acknowledged exit,
- *      direct-memory unmap is skipped rather than unmapping out from under a live thread.
+ *   4. USB lane threads call receiver_usb_lane_enter() / receiver_usb_lane_leave().
+ *      Teardown waits up to 3s for active and open lanes. Direct-memory blocks are
+ *      left mapped for process teardown; behavior after a timeout needs more testing.
  *   5. Missing weak hooks (viz_stop, playgo_stream_abort, app_memory_release_all) are
  *      logged explicitly with WARN — never silently skipped.
  *   6. If the 11.40 test shows NO event arrives before "[Syscore App] Suspend App",
@@ -287,7 +286,7 @@ extern "C" void receiver_quiesce_and_exit(const char *reason) {
     receiver_exit_trace("EXIT STEP 3b: receiver_quiesce_usb_all() returned");
     log_suspend("suspend: USB_FS_STOP + USB_FS_UNINIT + close issued on active lanes");
 
-    /* 4. Wait for every USB lane thread to acknowledge exit (up to 3s) before unmapping memory */
+    /* 4. Wait up to 3s for USB lane threads and adapter handles to close. */
     int waited_ms = 0;
     while ((g_usb_lanes_active.load(std::memory_order_acquire) > 0 ||
             __atomic_load_n(&receiver_lanes_open_count, __ATOMIC_SEQ_CST) > 0) && waited_ms < 3000) {
@@ -297,7 +296,7 @@ extern "C" void receiver_quiesce_and_exit(const char *reason) {
     int still_active = g_usb_lanes_active.load(std::memory_order_acquire);
     int still_open = __atomic_load_n(&receiver_lanes_open_count, __ATOMIC_SEQ_CST);
     receiver_exit_trace("EXIT STEP 4: lane wait done waited=%dms still_active=%d open_lanes=%d",
-                        waited_ms, still_active, (int)receiver_lanes_open_count);
+                        waited_ms, still_active, still_open);
     if (still_active > 0 || still_open > 0) {
         snprintf(msg, sizeof(msg),
                  "suspend: WARN %d active and %d open USB lane(s) after %d ms — skipping direct-memory unmap",
@@ -319,7 +318,7 @@ extern "C" void receiver_quiesce_and_exit(const char *reason) {
         log_suspend("suspend: WARN hook 'viz_stop' not linked (skipped)");
     }
 
-    /* 6. Release direct memory pool ONLY if all USB lanes exited cleanly */
+    /* 6. Leave the direct-memory pool mapped until process termination. */
     receiver_exit_trace("EXIT STEP 6: SKIPPED app_memory_release_all (diagnostic v4, still_active=%d open_lanes=%d)", still_active, still_open);
 
     receiver_exit_trace("EXIT STEP 7: cleanup complete; returning through main");

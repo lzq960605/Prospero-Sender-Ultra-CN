@@ -42,7 +42,7 @@ int main(void)
     t += 400;
     CHECK(park_step(&s, &c, t, 0, 0, bytes, 0) == PARK_EV_UNPARKED, "front for good: unparked");
 
-    /* minimised during a transfer: held, said once, parked 2 s after the last data */
+    /* minimised during a transfer: park after the configured idle interval */
     int held = 0;
     for (int i = 0; i < 300; i++, t += 20) {
         bytes += 1000000;
@@ -54,7 +54,8 @@ int main(void)
     int parked_at = -1;
     for (int i = 0; i < 200 && parked_at < 0; i++, t += 20)
         if (park_step(&s, &c, t, 0, 1, bytes, 0) == PARK_EV_PARKED) parked_at = i * 20;
-    CHECK(parked_at >= 1900 && parked_at <= 2040, "parked 2 s after the last data");
+    CHECK(parked_at >= (int)c.idle_ms - 20 && parked_at <= (int)c.idle_ms + 20,
+          "parked after the configured idle interval");
     t += 1000;
     park_step(&s, &c, t, 0, 0, bytes, 0);
     t += 400;
