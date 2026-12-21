@@ -38,7 +38,7 @@ The project has two halves that talk to each other:
 
 PS5 接收端关闭时等待 USB 通道释放，清理完成后从主循环返回，避免提前释放仍可能被使用的直接内存。固件 13.60 上已测试空闲退出，以及约 70 GB 文件传输完成后的受控退出。测试后主机保持在线，主界面未出现错误弹窗。传输中退出和长期稳定性仍待验证。
 
-[下载 PC 和 PS5 发行包](https://github.com/lzq960605/Prospero-Sender-Ultra-CN/releases/tag/v0.57-cn-r3.2-exitfix)
+[下载 PC 和 PS5 发行包](https://github.com/lzq960605/Prospero-Sender-Ultra-CN/releases/tag/v0.57-cn-r3.2-exitfix) · [中文新手使用教程](中文新手使用教程.md)
 
 ### 双网卡实测
 
