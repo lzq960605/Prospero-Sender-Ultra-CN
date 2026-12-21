@@ -1355,12 +1355,6 @@ static void rl_dev_close(rl_dev_t *d, int reenumerate) {
     if (d->ctrl_fd >= 0 && rl_fs_open_count) {
         for (unsigned i = 0; i < d->rx_n + d->tx_n; i++) {
             struct usb_fs_stop stop = {(uint8_t)i};
-            if (i == 0) {
-                /* Diagnostic only: delay before the first stop, never inside an ioctl. */
-                rl_log("DIAG SIMULATED STOP DELAY begin 8000ms fd=%d", d->ctrl_fd);
-                usleep(8000000);
-                rl_log("DIAG SIMULATED STOP DELAY end fd=%d", d->ctrl_fd);
-            }
             rl_log("DIAG USB_FS_STOP begin fd=%d ep=%u", d->ctrl_fd, i);
             int diag_rc = ioctl(d->ctrl_fd, USB_FS_STOP, &stop);
             int diag_errno = errno;
